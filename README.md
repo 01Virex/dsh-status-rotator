@@ -485,6 +485,36 @@ Status text is drawn with an animated rainbow gradient by default (text only, no
 
 Existing configs that only set `colors` keep using it in both themes (nothing changes on upgrade); add `dayColors` to get a separate light-theme palette.
 
+### Per-character colors
+
+Turn the whole-sentence gradient into **one color per character**: colors cycle through `palette` by **grapheme cluster** (an emoji or a combining sequence counts as one character), and `overrides` repaint specific index ranges. Off by default; when off, behavior is exactly as before.
+
+```jsonc
+"charColors": {
+    "enabled": false,                          // false = off (default); true = per-character colors
+    "palette": ["#ff5f6d", "#ffc371", "#7dff7d", "#5fd4ff", "#a78bfa"], // cycle by grapheme index (at least 1 valid color, at most 32)
+    "overrides": [{ "from": 0, "to": 0, "color": "#ff0000" }], // range overrides, both ends inclusive; at most 64, indexes up to 200
+    "keepShimmer": true                        // overlay a moving highlight on the per-character colors
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Off keeps the previous behavior exactly |
+| `palette` | 5-color default | Cycle by grapheme index; at least 1 valid color, at most 32; invalid colors are dropped |
+| `overrides` | `[]` | `[{ from, to, color }]` range overrides: both ends inclusive, `from` ≤ `to` (swapped values are corrected), indexes up to 200, at most 64 entries; a matched range wins over the `palette` cycle |
+| `keepShimmer` | `true` | Overlay a moving highlight on the per-character colors, keeping the original shimmer |
+
+**Settings**: Settings → Status Texts → Appearance → Rainbow gradient → Per-character colors. Edit the overrides in one text field with the syntax `0:#ff0000, 3-5:#00ff88`:
+
+- separate entries with commas; an index is a single value or an `a-b` range (both ends inclusive);
+- colors accept `#rrggbb` / `rgb()` / `hsl()` / color names;
+- commas inside `rgb()` are not treated as separators.
+
+**Relation to the whole-sentence gradient**: when per-character colors are on they take over the text and the whole-sentence gradient no longer acts as the base layer; `keepShimmer` adds a moving highlight on top so the flow still looks alive.
+
+Rendering uses a single element with a two-layer background and hard per-character stops — no per-character DOM — so the typewriter, truncation fade, theme switching and accessibility all behave as before. Stops are measured from canvas prefix widths, so colors never drift while the typewriter reveals the text. Invalid colors or failed measurements fall back to the previous behavior; text never goes transparent.
+
 </details>
 
 ## Appearance themes

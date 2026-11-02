@@ -53,7 +53,19 @@
                 "#6d28d9",
                 "#be185d"
             ],
-            "speed": 4
+            "speed": 4,
+            "charColors": {
+                "enabled": false,
+                "palette": [
+                    "#ff5f6d",
+                    "#ffc371",
+                    "#7dff7d",
+                    "#5fd4ff",
+                    "#a78bfa"
+                ],
+                "overrides": [],
+                "keepShimmer": true
+            }
         },
         "title": {
             "enabled": false,
