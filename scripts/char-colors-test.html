@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>PENDING</title>
+<!--
+	逐字符配色(gradient.charColors)的真浏览器回归页(dev-only,不随 npm 包发布)。
+
+	为什么必须真浏览器:这个功能的全部产出都是**落到 DOM / CSSOM 上的**——
+	  · 文案 span 上的类名(dsh-status-rotator-charcolors / -charcolors-shimmer);
+	  · span 上的内联 background-image / background-size / background-repeat;
+	  · 注入 <style> 里的 @keyframes dsh-status-rotator-charflow 与 background-clip:text;
+	  · 以及「关闭后这些内联属性必须被 removeProperty 掉」的回退路径。
+	纯函数测不到这些,只能真 DOM + 真 getComputedStyle。
+
+	用例(由 scripts/run-char-colors-test.cjs 逐场景拉起):
+	  ?case=default     不配置 charColors:老行为不变(渐变照旧,没有任何逐字符痕迹)
+	  ?case=palette     palette 3 色 + 6 字文案:6 组硬停靠点,颜色 0,1,2,0,1,2 循环
+	  ?case=override    区间覆盖 {from:1,to:2,color:"#00ff88"}:第 2、3 个字变色且位置对应
+	  ?case=shimmer-on  keepShimmer:true:shimmer 类 + 两层 background-size + charflow 关键帧
+	  ?case=shimmer-off keepShimmer:false:无 shimmer 类 + 单层 background-size + 无关键帧
+	  ?case=fallback    外部配置先开后关(轮询重载):内联 background-* 全部被移除
+	  ?case=invalid     palette 全是非法值:不接管文字(不能 color:transparent 却没背景)
+	  ?case=typing      typeSpeedMs>0:打字进行中 background-size 第二层仍是「整句宽」
+
+	结果写进 window.__RESULTS__ 并置 window.__RESULTS_DONE__ = true,由
+	scripts/browser-test-runner.cjs 的 runPageTest 等待并判定。
+-->
+<style>
+	html, body { height: 100%; margin: 0; background: #151517; color: #ddd }
+	#box { width: 600px; padding: 12px }
+	/* 复刻 dsh 的 .EvIC1a_turnStatus:26px 高 / nowrap / inline-flex / 自带 shimmer 渐变 */
+	#status {
+		height: 26px; white-space: nowrap; display: inline-flex; align-items: center;
+		font: 500 14px/22px system-ui, "Segoe UI", sans-serif;
+		background-image: linear-gradient(90deg, #4d6bfe 0%, #4d6bfe 40%, #b8c6ff 50%, #4d6bfe 60%, #4d6bfe 100%);
+		background-size: 250% 100%; background-position: 100% 0;
+		-webkit-background-clip: text; background-clip: text;
+		color: #0000; -webkit-text-fill-color: transparent;
+	}
+	#clock { margin-left: 8px; font-size: 13px; color: #888; -webkit-text-fill-color: #888 }
+	#verdict { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9999; background: #000; color: #0f0; font: 12px/1.5 monospace; padding: 4px; white-space: pre-wrap }
+</style>
+</head>
+<body>
+<div id="box"><div id="status" role="status" aria-live="polite">Deep diving...<span id="clock" aria-hidden="true">15秒</span></div></div>
+<div id="verdict">PENDING</div>
+<script>
+	const params = new URLSearchParams(location.search);
+	const testCase = params.get("case") || "default";
+
+	/** 6 字文案:逐字符停靠点断言用(每个汉字 1 个字素) */
+	const SIX_TEXT = "颜色轮换测试";
+	/** 10 字文案:打字机用例要够长,采样点才能落在「输出中」 */
+	const LONG_TEXT = "打字机锚定颜色不串位";
+	const PALETTE = ["#ff5f6d", "#ffc371", "#7dff7d"];
+	const CHAR_CLASS = "dsh-status-rotator-charcolors";
+	const SHIMMER_CLASS = "dsh-status-rotator-charcolors-shimmer";
+
+	/** 每个用例一份配置文档;intervalMs 拉大 = 测试期间不轮换,文案稳定可断言 */
+	const base = { intervalMs: 1e6, typeSpeedMs: 0, liveTickMs: 0, rescanIntervalMs: 1000 };
+	const phrasesOf = (text) => ({
+		zh: { thinking: [text], running: [text], long: [text] },
+		en: { thinking: [text], running: [text], long: [text] },
+	});
+	const charColors = (extra) => Object.assign({
+		enabled: true,
+		palette: PALETTE.slice(),
+		overrides: [],
+		keepShimmer: false,
+	}, extra || {});
+	const gradientOff = (cc) => ({ enabled: false, charColors: cc });
+
+	const SEEDS = {
+		// ① 默认关闭:不写 charColors(连 gradient 都不写 = 老配置形态),老行为必须原样
+		default: { config: Object.assign({}, base), phrases: phrasesOf(SIX_TEXT) },
+		// ② 调色板循环:3 色 × 6 字,保留流光(默认 keepShimmer:true)
+		palette: {
+			config: Object.assign({}, base, { gradient: gradientOff(charColors({ keepShimmer: true })) }),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ③ 区间覆盖:第 2、3 个字(索引 1..2)强制 #00ff88
+		override: {
+			config: Object.assign({}, base, {
+				gradient: gradientOff(charColors({ overrides: [{ from: 1, to: 2, color: "#00ff88" }] })),
+			}),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ④ 保留流光开 / 关
+		"shimmer-on": {
+			config: Object.assign({}, base, { gradient: gradientOff(charColors({ keepShimmer: true })) }),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		"shimmer-off": {
+			config: Object.assign({}, base, { gradient: gradientOff(charColors({ keepShimmer: false })) }),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ⑥ 非法配色:palette 全是坏值 → 不能接管文字
+		invalid: {
+			config: Object.assign({}, base, {
+				gradient: gradientOff({ enabled: true, palette: ["bad;color"], keepShimmer: true }),
+			}),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ⑨ 整句渐变与逐字符配色同开 + 关掉流光:两条规则会命中同一个 span,
+		//    .rainbow 的 flow 动画会推 background-position,而逐字符停靠点是绝对 px ——
+		//    不压住它整片色块就会跟着滚(见 lib/client.js 的 charColorBaseCss)。
+		"gradient-on": {
+			config: Object.assign({}, base, {
+				gradient: {
+					enabled: true, mode: "night", direction: "rtl",
+					colors: ["#ff5f6d", "#5fd4ff"], speed: 4,
+					charColors: charColors({ keepShimmer: false }),
+				},
+			}),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ⑦ 打字机:60ms/字,10 字 = 600ms 输出窗口
+		typing: {
+			config: Object.assign({}, base, {
+				typeSpeedMs: 60,
+				gradient: gradientOff(charColors({ keepShimmer: true })),
+			}),
+			phrases: phrasesOf(LONG_TEXT),
+		},
+	};
+	const seed = SEEDS[testCase] || SEEDS.default;
+
+	// ⑤ 关闭回退:走「外部 JSON 轮询重载」这条真实路径 ——
+	//    localStorage 里只放 URL 键,配置由 fetch 替身按 __CONFIG_DOC__ 提供;
+	//    改 __CONFIG_DOC__ 后等 reloadIntervalMs(1000ms)那一拍重载,同一份 DOM 上验证 removeProperty。
+	const FALLBACK_DOC_A = {
+		config: Object.assign({}, base, {
+			reloadIntervalMs: 1000,
+			gradient: gradientOff(charColors({ keepShimmer: true })),
+		}),
+		phrases: phrasesOf(SIX_TEXT),
+	};
+	const FALLBACK_DOC_B = {
+		config: Object.assign({}, base, {
+			reloadIntervalMs: 1000,
+			gradient: gradientOff({ enabled: false }),
+		}),
+		phrases: phrasesOf(SIX_TEXT),
+	};
+
+	// ── localStorage 替身(file:// 下真 localStorage 会抛 SecurityError)──
+	const store = {};
+	if (testCase === "fallback") store["dsh-status-rotator.url"] = "http://char-colors.test/config.json";
+	else store["dsh-status-rotator.config"] = JSON.stringify(seed);
+	Object.defineProperty(window, "localStorage", {
+		configurable: true,
+		value: {
+			getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+			setItem: (k, v) => { store[k] = String(v); },
+			removeItem: (k) => { delete store[k]; },
+		},
+	});
+
+	// ── fetch 替身:fallback 用例真的按轮询重读配置;其余用例一律 404(插件会走兜底)──
+	window.__CONFIG_DOC__ = testCase === "fallback" ? FALLBACK_DOC_A : null;
+	window.__FETCHES__ = [];
+	window.fetch = async (url) => {
+		window.__FETCHES__.push(String(url));
+		const reply = (payload, status) => ({
+			ok: status >= 200 && status < 300,
+			status,
+			headers: { get: () => "" },
+			json: async () => JSON.parse(JSON.stringify(payload)),
+			text: async () => JSON.stringify(payload),
+		});
+		if (testCase === "fallback" && String(url).indexOf("char-colors.test") >= 0) {
+			return reply(window.__CONFIG_DOC__, 200);
+		}
+		return reply(null, 404);
+	};
+	// ── EventSource 替身:不让推送通道「连上」,轮询兜底必须保持(重载断言依赖它)──
+	window.EventSource = function FakeEventSource() {
+		this.addEventListener = function () {};
+		this.close = function () {};
+	};
+
+	// ── 模块加载器桩:必须先于 lib/client.js 存在(插件体第一件事就是 __ModuleLoader__.load)──
+	window.__ModuleLoader__ = {
+		load(def) {
+			const require = (n) => {
+				if (n === "react") {
+					return {
+						useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+						useEffect: () => {},
+						useCallback: (fn) => fn,
+						useRef: (init) => ({ current: init === undefined ? null : init }),
+						createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+					};
+				}
+				throw new Error("unexpected require: " + n);
+			};
+			window.__PLUGIN__ = def.factory(require);
+		},
+	};
+</script>
+<script src="../lib/client.js"></script>
+<script>
+	window.__RESULTS__ = [];
+	window.__RESULTS_DONE__ = false;
+	const R = (name, pass, extra) => window.__RESULTS__.push({ name, pass: !!pass, extra: extra || "" });
+	window.onerror = (msg, src, line) => R("运行时异常", false, String(msg) + " @" + line);
+
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const statusEl = () => document.getElementById("status");
+	const textSpan = () => {
+		const el = statusEl();
+		return el ? el.querySelector(":scope > .dsh-status-rotator-text") : null;
+	};
+	const injectedStyle = () => document.getElementById("dsh-status-rotator-style");
+	/** 等条件成立;超时返回 false(断言里带上实际值,失败信息才够用) */
+	const untilTrue = async (fn, ms) => {
+		const deadline = Date.now() + (ms || 3000);
+		for (;;) {
+			try { if (fn()) return true; } catch (error) { /* 元素还没出来 */ }
+			if (Date.now() > deadline) return false;
+			await sleep(20);
+		}
+	};
+
+	// ══ background-image / background-size 解析(不依赖颜色序列化格式)══
+	/** 按顶层分隔符切分(括号内的逗号不切) */
+	const splitTopLevel = (text, sep) => {
+		const out = [];
+		let depth = 0;
+		let buf = "";
+		for (const ch of String(text)) {
+			if (ch === "(") depth++;
+			else if (ch === ")") depth = Math.max(0, depth - 1);
+			if (ch === sep && depth === 0) { out.push(buf); buf = ""; continue; }
+			buf += ch;
+		}
+		out.push(buf);
+		return out;
+	};
+	/** background-image → 顶层图层数组(keepShimmer 时是 [高光层, 逐字符层]) */
+	const gradientLayers = (value) => splitTopLevel(value || "", ",").map((s) => s.trim()).filter(Boolean);
+	/** 颜色归一化成 #rrggbb(Chrome 的 CSSOM 会把 hex 序列化成 rgb(...),两种都吃) */
+	const normalizeColor = (value) => {
+		const s = String(value || "").trim().toLowerCase();
+		const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+		if (hex) {
+			let h = hex[1];
+			if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+			return "#" + h;
+		}
+		const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(s);
+		if (rgb) {
+			return "#" + [rgb[1], rgb[2], rgb[3]]
+				.map((n) => Math.round(Number(n)).toString(16).padStart(2, "0"))
+				.join("");
+		}
+		return s;
+	};
+	/** 逐字符层 → [{ color, pos }](每个字素两个硬停靠点:from / to) */
+	const charLayerStops = (layer) => {
+		const text = String(layer || "").trim();
+		const m = /^linear-gradient\(\s*90deg\s*,\s*([\s\S]*)\)$/i.exec(text);
+		const body = m ? m[1] : text;
+		return splitTopLevel(body, ",")
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.map((item) => {
+				const mm = /^(.*?)\s+(-?[\d.]+)px$/.exec(item);
+				if (!mm) return null;
+				return { color: normalizeColor(mm[1]), pos: Number(mm[2]) };
+			})
+			.filter(Boolean);
+	};
+	/** background-size → 顶层图层数组 */
+	const sizeLayers = (value) => splitTopLevel(value || "", ",").map((s) => s.trim()).filter(Boolean);
+	/** "123.45px 100%" → 123.45;不是这个形态返回 NaN */
+	const pxOfSize = (layer) => {
+		const m = /^([\d.]+)px\s+100%$/.exec(String(layer || "").trim());
+		return m ? Number(m[1]) : NaN;
+	};
+	/** background-repeat 归一化(去掉 CSSOM 可能插入的空格) */
+	const normalizedRepeat = (value) => String(value || "").replace(/\s+/g, "");
+	/** 用与插件相同的 canvas 口径量文本宽(字体取 span 的 computed style) */
+	const measureTextWidth = (text) => {
+		const span = textSpan();
+		if (!span) return NaN;
+		const cs = getComputedStyle(span);
+		if (!measureTextWidth.canvas) measureTextWidth.canvas = document.createElement("canvas");
+		const context = measureTextWidth.canvas.getContext("2d");
+		if (!context) return NaN;
+		context.font = [cs.fontStyle, cs.fontVariant, cs.fontWeight, cs.fontSize, cs.fontFamily].join(" ");
+		return context.measureText(text).width;
+	};
+	/** 整句每个字素边界的前缀宽(0..n),逐字符停靠点应当贴着它 */
+	const prefixWidths = (text) => {
+		const widths = [];
+		for (let i = 0; i <= text.length; i += 1) widths.push(measureTextWidth(text.slice(0, i)));
+		return widths;
+	};
+	/** 6 字文案的期望停靠点位置(每字 from/to 各一个) */
+	const expectedStopPositions = (text) => {
+		const widths = prefixWidths(text);
+		const positions = [];
+		for (let i = 0; i < text.length; i += 1) positions.push(widths[i], widths[i + 1]);
+		return positions;
+	};
+	const positionsMatch = (stops, expected, tolerance) => stops.length === expected.length
+		&& stops.every((stop, i) => Math.abs(stop.pos - expected[i]) <= (tolerance || 1));
+
+	// ══ 插件上下文桩(与 label-layout-test.html / appearance-danmaku-test.html 同一套)══
+	const provided = {};
+	const ctx = {
+		locale: {
+			register: () => () => {},
+			subscribe: () => () => {},
+			getLocale: () => ({ active: "zh" }),
+			bind: () => null,
+		},
+		slots: { inject: () => {}, register: () => ({ dispose() {} }) },
+		effect: (cb) => cb(),
+		get: (name) => provided[name],
+		on: () => {},
+		provide: (name, value) => { provided[name] = value; return () => { delete provided[name]; }; },
+	};
+
+	/** 等状态行被接管 + 文案稳定成整句(打字机用例除外) */
+	const waitRendered = async (text, ms) => {
+		await untilTrue(() => textSpan() !== null, 3000);
+		return untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.textContent === text;
+		}, ms || 5000);
+	};
+
+	(async () => {
+		try {
+			window.__PLUGIN__.apply(ctx);
+			R("apply 不抛异常", true);
+			await runCase();
+		} catch (error) {
+			R("用例跑完(未抛异常)", false, String((error && error.stack) || error));
+		} finally {
+			try {
+				const failed = window.__RESULTS__.filter((r) => !r.pass);
+				const verdict = (window.__RESULTS__.length > 0 && failed.length === 0 ? "ALL-PASS " : "HAS-FAIL ")
+					+ window.__RESULTS__.map((r) => (r.pass ? "PASS " : "FAIL ") + r.name + (r.extra ? " [" + r.extra + "]" : "")).join(" | ");
+				document.title = verdict;
+				const box = document.getElementById("verdict");
+				if (box) box.textContent = verdict;
+			} catch (error) { /* ignore */ }
+			window.__RESULTS_DONE__ = true;
+		}
+	})();
+
+	async function runCase() {
+		if (testCase === "default") return runDefault();
+		if (testCase === "palette") return runPalette();
+		if (testCase === "override") return runOverride();
+		if (testCase === "shimmer-on") return runShimmer(true);
+		if (testCase === "shimmer-off") return runShimmer(false);
+		if (testCase === "gradient-on") return runGradientOn();
+		if (testCase === "fallback") return runFallback();
+		if (testCase === "invalid") return runInvalid();
+		if (testCase === "typing") return runTyping();
+		R("未知用例", false, testCase);
+	}
+
+	// ① 默认关闭:不配置 charColors 时,老行为(默认渐变)必须原样,且没有任何逐字符痕迹
+	async function runDefault() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const span = textSpan();
+		const css = injectedStyle();
+		R("状态行文本被包进 .dsh-status-rotator-text", !!span);
+		R("默认配置下文案正常渲染", rendered, span ? JSON.stringify(span.textContent) : "(无 span)");
+		R("默认不配 charColors:span 上没有 charcolors 类", !!span && !span.classList.contains(CHAR_CLASS), span ? span.className : "(无 span)");
+		R("默认不配 charColors:span 上没有 charcolors-shimmer 类", !!span && !span.classList.contains(SHIMMER_CLASS));
+		R("默认不配 charColors:没有内联 background-image", !!span && span.style.backgroundImage === "", span ? JSON.stringify(span.style.backgroundImage) : "");
+		R("默认不配 charColors:没有内联 background-size", !!span && span.style.backgroundSize === "", span ? JSON.stringify(span.style.backgroundSize) : "");
+		R("默认不配 charColors:没有内联 background-repeat", !!span && span.style.backgroundRepeat === "", span ? JSON.stringify(span.style.backgroundRepeat) : "");
+		R("默认不配 charColors:注入样式里没有逐字符配色规则", !!css && !css.textContent.includes("charcolors") && !css.textContent.includes("charflow"),
+			css ? "cssLen=" + css.textContent.length : "(无 style)");
+		R("老行为不变:默认渐变仍接管文字(rainbow 类 + host-gradient)",
+			!!span && span.classList.contains("dsh-status-rotator-rainbow") && !!statusEl() && statusEl().classList.contains("dsh-status-rotator-host-gradient"),
+			span ? span.className : "");
+	}
+
+	// ② 开启后上色:3 色 palette × 6 字 → 6 组硬停靠点,颜色 0,1,2,0,1,2 循环
+	async function runPalette() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const ready = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.style.backgroundImage !== "";
+		}, 5000);
+		const span = textSpan();
+		R("开启后内联 background-image 已写入", ready, span ? JSON.stringify(span.style.backgroundImage.slice(0, 60)) : "(无 span)");
+		R("文案是整句 6 字", rendered && !!span && span.textContent === SIX_TEXT, span ? JSON.stringify(span.textContent) : "");
+		R("span 带 dsh-status-rotator-charcolors 类", !!span && span.classList.contains(CHAR_CLASS), span ? span.className : "");
+		const layers = gradientLayers(span.style.backgroundImage);
+		R("keepShimmer:true → background-image 两层(高光 + 逐字符)", layers.length === 2, "layers=" + layers.length);
+		const stops = charLayerStops(layers[layers.length - 1]);
+		R("6 个字生成 6 组硬停靠点(12 个色标)", stops.length === 12, "stops=" + stops.length);
+		const expectedColors = [];
+		for (let i = 0; i < 6; i += 1) expectedColors.push(PALETTE[i % 3], PALETTE[i % 3]);
+		R("颜色按 palette 0,1,2,0,1,2 循环",
+			JSON.stringify(stops.map((s) => s.color)) === JSON.stringify(expectedColors),
+			"实际=" + JSON.stringify(stops.map((s) => s.color)));
+		const expected = expectedStopPositions(SIX_TEXT);
+		R("停靠点位置贴着字素边界(按整句前缀实测宽)",
+			positionsMatch(stops, expected, 1),
+			"实际=" + JSON.stringify(stops.map((s) => Number(s.pos.toFixed(2)))) + " 期望=" + JSON.stringify(expected.map((n) => Number(n.toFixed(2)))));
+		const sizes = sizeLayers(span.style.backgroundSize);
+		const fullWidth = measureTextWidth(SIX_TEXT);
+		R("background-size 两层,第二层 = 整句宽",
+			sizes.length === 2 && Math.abs(pxOfSize(sizes[1]) - fullWidth) <= 0.6,
+			"size=" + JSON.stringify(span.style.backgroundSize) + " 整句宽=" + fullWidth.toFixed(2));
+		R("background-repeat = repeat-x,no-repeat", normalizedRepeat(span.style.backgroundRepeat) === "repeat-x,no-repeat", span.style.backgroundRepeat);
+		const css = injectedStyle();
+		R("注入样式含 background-clip:text", !!css && css.textContent.includes("background-clip:text"));
+	}
+
+	// ③ 区间覆盖:overrides {from:1,to:2,color:"#00ff88"} → 第 2、3 个字变色且位置对应
+	async function runOverride() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const ready = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.style.backgroundImage !== "";
+		}, 5000);
+		const span = textSpan();
+		R("开启后内联 background-image 已写入", ready);
+		R("文案是整句 6 字", rendered && !!span && span.textContent === SIX_TEXT, span ? JSON.stringify(span.textContent) : "");
+		const layers = gradientLayers(span.style.backgroundImage);
+		R("keepShimmer:false → background-image 单层", layers.length === 1, "layers=" + layers.length);
+		const stops = charLayerStops(layers[0]);
+		const covered = ["#ff5f6d", "#00ff88", "#00ff88", "#ff5f6d", "#ffc371", "#7dff7d"];
+		const expectedColors = [];
+		for (const color of covered) expectedColors.push(color, color);
+		R("区间覆盖:第 2、3 个字变成 #00ff88",
+			JSON.stringify(stops.map((s) => s.color)) === JSON.stringify(expectedColors),
+			"实际=" + JSON.stringify(stops.map((s) => s.color)));
+		R("#00ff88 恰好出现 4 次(2 个字 × 起止停靠点)", stops.filter((s) => s.color === "#00ff88").length === 4,
+			"次数=" + stops.filter((s) => s.color === "#00ff88").length);
+		const expected = expectedStopPositions(SIX_TEXT);
+		R("覆盖色的停靠点位置对应第 2、3 个字", positionsMatch(stops, expected, 1),
+			"实际=" + JSON.stringify(stops.map((s) => Number(s.pos.toFixed(2)))) + " 期望=" + JSON.stringify(expected.map((n) => Number(n.toFixed(2)))));
+		const sizes = sizeLayers(span.style.backgroundSize);
+		const fullWidth = measureTextWidth(SIX_TEXT);
+		R("background-size 单层 = 整句宽", sizes.length === 1 && Math.abs(pxOfSize(sizes[0]) - fullWidth) <= 0.6,
+			"size=" + JSON.stringify(span.style.backgroundSize) + " 整句宽=" + fullWidth.toFixed(2));
+		R("background-repeat = no-repeat", normalizedRepeat(span.style.backgroundRepeat) === "no-repeat", span.style.backgroundRepeat);
+	}
+
+	// ⑨ 整句渐变与逐字符配色同开、且关掉流光
+	async function runGradientOn() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const ready = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.style.backgroundImage !== "";
+		}, 5000);
+		const span = textSpan();
+		R("开启后内联 background-image 已写入", ready);
+		R("文案是整句 6 字", rendered && !!span && span.textContent === SIX_TEXT, span ? JSON.stringify(span.textContent) : "");
+		R("两条规则同开:span 同时带 rainbow 与 charcolors 类",
+			!!span && span.classList.contains("dsh-status-rotator-rainbow") && span.classList.contains(CHAR_CLASS),
+			span ? span.className : "");
+		R("keepShimmer:false → 不带 shimmer 类", !!span && !span.classList.contains(SHIMMER_CLASS));
+		const layers = gradientLayers(span.style.backgroundImage);
+		R("背景单层(逐字符硬停靠点)", layers.length === 1, "layers=" + layers.length);
+		const sizes = sizeLayers(span.style.backgroundSize);
+		const fullWidth = measureTextWidth(SIX_TEXT);
+		R("background-size 单层 = 整句宽", sizes.length === 1 && Math.abs(pxOfSize(sizes[0]) - fullWidth) <= 0.6,
+			"size=" + JSON.stringify(span.style.backgroundSize));
+		// 关键:.rainbow 的 flow 动画必须被 charcolors 规则压掉,否则色块会跟着 background-position 滚
+		const computed = getComputedStyle(span);
+		R("整句渐变的 flow 动画被压掉(computed animation-name = none)",
+			computed.animationName === "none", "animation-name=" + computed.animationName);
+		const css = injectedStyle();
+		R("注入样式里 charcolors 基础规则带 animation:none",
+			!!css && /dsh-status-rotator-charcolors\s*\{[^}]*animation\s*:\s*none/.test(css.textContent),
+			css ? "cssLen=" + css.textContent.length : "");
+	}
+
+	// ④ 保留流光开 / 关
+	async function runShimmer(on) {
+		const rendered = await waitRendered(SIX_TEXT);
+		const ready = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.style.backgroundImage !== "";
+		}, 5000);
+		const span = textSpan();
+		const css = injectedStyle();
+		R("开启后内联 background-image 已写入", ready);
+		R("文案是整句 6 字", rendered && !!span && span.textContent === SIX_TEXT, span ? JSON.stringify(span.textContent) : "");
+		if (on) {
+			R("keepShimmer:true → span 同时带 charcolors 与 charcolors-shimmer 类",
+				!!span && span.classList.contains(CHAR_CLASS) && span.classList.contains(SHIMMER_CLASS), span ? span.className : "");
+			const layers = gradientLayers(span.style.backgroundImage);
+			const shimmerLayer = (layers[0] || "").replace(/\s+/g, "");
+			R("背景两层,第一层是白色高光渐变", layers.length === 2 && shimmerLayer.includes("rgba(255,255,255") && shimmerLayer.includes("50%"),
+				"layer0=" + (layers[0] || "").slice(0, 80));
+			R("第二层是逐字符硬停靠点(6 组)", charLayerStops(layers[1]).length === 12, "stops=" + charLayerStops(layers[1]).length);
+			const sizes = sizeLayers(span.style.backgroundSize);
+			const fullWidth = measureTextWidth(SIX_TEXT);
+			R("background-size 两层:第一层 200% 100%,第二层整句宽",
+				sizes.length === 2 && sizes[0].replace(/\s+/g, "") === "200%100%" && Math.abs(pxOfSize(sizes[1]) - fullWidth) <= 0.6,
+				"size=" + JSON.stringify(span.style.backgroundSize));
+			R("background-repeat = repeat-x,no-repeat", normalizedRepeat(span.style.backgroundRepeat) === "repeat-x,no-repeat", span.style.backgroundRepeat);
+			R("注入样式含 @keyframes dsh-status-rotator-charflow", !!css && css.textContent.includes("@keyframes dsh-status-rotator-charflow"), css ? "cssLen=" + css.textContent.length : "");
+			R("注入样式含 background-clip:text", !!css && css.textContent.includes("background-clip:text"));
+			R("注入样式把流光动画挂在 shimmer 类上",
+				!!css && css.textContent.includes("dsh-status-rotator-charcolors-shimmer") && /animation\s*:\s*dsh-status-rotator-charflow/.test(css.textContent));
+		} else {
+			R("keepShimmer:false → span 带 charcolors 但不带 shimmer 类",
+				!!span && span.classList.contains(CHAR_CLASS) && !span.classList.contains(SHIMMER_CLASS), span ? span.className : "");
+			const layers = gradientLayers(span.style.backgroundImage);
+			R("背景单层(没有高光层)", layers.length === 1, "layers=" + layers.length);
+			R("单层就是逐字符硬停靠点(6 组)", charLayerStops(layers[0]).length === 12, "stops=" + charLayerStops(layers[0]).length);
+			const sizes = sizeLayers(span.style.backgroundSize);
+			const fullWidth = measureTextWidth(SIX_TEXT);
+			R("background-size 单层 = 整句宽", sizes.length === 1 && Math.abs(pxOfSize(sizes[0]) - fullWidth) <= 0.6,
+				"size=" + JSON.stringify(span.style.backgroundSize));
+			R("background-repeat = no-repeat", normalizedRepeat(span.style.backgroundRepeat) === "no-repeat", span.style.backgroundRepeat);
+			R("注入样式不含 charflow 关键帧", !!css && !css.textContent.includes("charflow"), css ? "cssLen=" + css.textContent.length : "");
+			R("注入样式仍含 background-clip:text(裁切规则与流光无关)", !!css && css.textContent.includes("background-clip:text"));
+		}
+	}
+
+	// ⑤ 关闭回退:外部配置先开后关(轮询重载),同一份 DOM 上验证内联属性被 removeProperty
+	async function runFallback() {
+		await untilTrue(() => textSpan() !== null, 3000);
+		const on = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.classList.contains(CHAR_CLASS) && span.style.backgroundImage !== "";
+		}, 8000);
+		const spanOn = textSpan();
+		R("外部配置(开启)经轮询加载后生效:charcolors 类 + 内联背景都在", on,
+			spanOn ? "class=" + spanOn.className + " image=" + JSON.stringify(spanOn.style.backgroundImage.slice(0, 40)) : "(无 span)");
+		R("开启时内联 background-image / size / repeat 都在",
+			!!spanOn && spanOn.style.backgroundImage !== "" && spanOn.style.backgroundSize !== "" && spanOn.style.backgroundRepeat !== "");
+		R("开启时宿主自带 shimmer 被接管(host-gradient)",
+			!!statusEl() && statusEl().classList.contains("dsh-status-rotator-host-gradient"));
+		R("开启时注入样式含 charflow 关键帧", (() => {
+			const css = injectedStyle();
+			return !!css && css.textContent.includes("@keyframes dsh-status-rotator-charflow");
+		})());
+		// 改服务端配置:下一次轮询(1000ms)重载 → applyConfig → updateStyle + refreshAll
+		window.__CONFIG_DOC__ = FALLBACK_DOC_B;
+		const off = await untilTrue(() => {
+			const span = textSpan();
+			return !!span && !span.classList.contains(CHAR_CLASS) && span.style.backgroundImage === "";
+		}, 10000);
+		const spanOff = textSpan();
+		R("关闭配置重载后:charcolors 类被移除", off && !!spanOff && !spanOff.classList.contains(CHAR_CLASS), spanOff ? spanOff.className : "(无 span)");
+		R("关闭配置重载后:内联 background-image 被移除", !!spanOff && spanOff.style.backgroundImage === "", spanOff ? JSON.stringify(spanOff.style.backgroundImage) : "");
+		R("关闭配置重载后:内联 background-size 被移除", !!spanOff && spanOff.style.backgroundSize === "", spanOff ? JSON.stringify(spanOff.style.backgroundSize) : "");
+		R("关闭配置重载后:内联 background-repeat 被移除", !!spanOff && spanOff.style.backgroundRepeat === "", spanOff ? JSON.stringify(spanOff.style.backgroundRepeat) : "");
+		R("关闭后回退原有行为:宿主 shimmer 恢复(host-gradient 移除 + 宿主背景可见)",
+			!!statusEl() && !statusEl().classList.contains("dsh-status-rotator-host-gradient") && getComputedStyle(statusEl()).backgroundImage !== "none",
+			statusEl() ? "hostClass=" + statusEl().className + " bg=" + String(getComputedStyle(statusEl()).backgroundImage).slice(0, 40) : "");
+		R("关闭后注入样式不再含逐字符配色规则", (() => {
+			const css = injectedStyle();
+			return !!css && !css.textContent.includes("charcolors") && !css.textContent.includes("charflow");
+		})(), injectedStyle() ? "cssLen=" + injectedStyle().textContent.length : "(无 style)");
+		R("关闭后文案仍在(span 没被拆掉)", !!spanOff && spanOff.textContent === SIX_TEXT, spanOff ? JSON.stringify(spanOff.textContent) : "");
+	}
+
+	// ⑥ 非法配色不接管:palette 全是坏值 → 不能加 charcolors 类(文字会变透明却无背景)
+	async function runInvalid() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const span = textSpan();
+		const css = injectedStyle();
+		R("文案正常渲染", rendered, span ? JSON.stringify(span.textContent) : "");
+		R("非法 palette 时不加 charcolors 类", !!span && !span.classList.contains(CHAR_CLASS), span ? span.className : "(无 span)");
+		R("非法 palette 时不加 shimmer 类", !!span && !span.classList.contains(SHIMMER_CLASS));
+		R("非法 palette 时不写内联背景属性",
+			!!span && span.style.backgroundImage === "" && span.style.backgroundSize === "" && span.style.backgroundRepeat === "",
+			span ? JSON.stringify([span.style.backgroundImage, span.style.backgroundSize, span.style.backgroundRepeat]) : "");
+		R("非法 palette 时注入样式为空(不接管文字)", !!css && css.textContent === "", css ? JSON.stringify(css.textContent.slice(0, 80)) : "(无 style)");
+		R("非法 palette 时宿主自带 shimmer 保留(文字不会变透明)",
+			!!statusEl() && !statusEl().classList.contains("dsh-status-rotator-host-gradient") && getComputedStyle(statusEl()).backgroundImage !== "none",
+			statusEl() ? "hostClass=" + statusEl().className + " bg=" + String(getComputedStyle(statusEl()).backgroundImage).slice(0, 40) : "");
+	}
+
+	// ⑦ 打字机锚定:typeSpeedMs>0 时,background-size 第二层仍是「整句宽」而不是当前前缀宽
+	async function runTyping() {
+		// apply 同步启动打字机;这里立刻采样,抓「输出中」的中间态
+		const samples = [];
+		const deadline = Date.now() + 6000;
+		let finished = false;
+		while (Date.now() < deadline) {
+			const span = textSpan();
+			if (span) {
+				const text = span.textContent || "";
+				const size = span.style.backgroundSize || "";
+				if (text.length > 0 && text.length < LONG_TEXT.length && size) samples.push({ text, size });
+				if (text === LONG_TEXT) { finished = true; break; }
+			}
+			await sleep(15);
+		}
+		R("打字机进行中采到了中间态(至少 2 个采样点)", samples.length >= 2, "samples=" + samples.length);
+		const done = finished || await untilTrue(() => {
+			const span = textSpan();
+			return !!span && span.textContent === LONG_TEXT;
+		}, 3000);
+		R("打字机最终输出整句", done, textSpan() ? JSON.stringify(textSpan().textContent) : "(无 span)");
+		const fullWidth = measureTextWidth(LONG_TEXT);
+		const first = samples[0] || { text: "", size: "" };
+		const firstSizes = sizeLayers(first.size);
+		const secondLayer = firstSizes.length === 2 ? pxOfSize(firstSizes[1]) : NaN;
+		R("打字中 background-size 仍是两层(逐字符层是第二层)", firstSizes.length === 2, "size=" + JSON.stringify(first.size));
+		R("打字中第二层 = 整句宽(不是当前前缀宽)",
+			Number.isFinite(secondLayer) && Math.abs(secondLayer - fullWidth) <= 1.2,
+			"第二层=" + secondLayer + " 整句宽=" + fullWidth.toFixed(2) + " 当前前缀=" + JSON.stringify(first.text));
+		R("采样点确实在输出中(当前前缀是整句的真前缀且更短)",
+			first.text.length > 0 && first.text.length < LONG_TEXT.length && LONG_TEXT.startsWith(first.text),
+			"前缀=" + JSON.stringify(first.text));
+		const prefixWidth = measureTextWidth(first.text);
+		R("第二层明显宽于当前前缀(颜色不会挤到前缀上)", secondLayer - prefixWidth > 5,
+			"第二层=" + secondLayer + " 前缀宽=" + prefixWidth.toFixed(2));
+		const seconds = samples.map((sample) => {
+			const layers = sizeLayers(sample.size);
+			return layers.length === 2 ? pxOfSize(layers[1]) : NaN;
+		});
+		R("打字过程中第二层保持不变(逐字输出不重算停靠点)",
+			seconds.length >= 2 && seconds.every((value) => Number.isFinite(value) && Math.abs(value - seconds[0]) < 0.01),
+			JSON.stringify(seconds));
+		const span = textSpan();
+		const finalSizes = sizeLayers(span ? span.style.backgroundSize : "");
+		R("打完后第二层仍是整句宽",
+			done && finalSizes.length === 2 && Math.abs(pxOfSize(finalSizes[1]) - fullWidth) <= 1.2,
+			"size=" + JSON.stringify(span ? span.style.backgroundSize : ""));
+		const layers = gradientLayers(span ? span.style.backgroundImage : "");
+		const stops = charLayerStops(layers[layers.length - 1]);
+		R("逐字符停靠点按整句 10 字生成(20 个色标)", stops.length === 20, "stops=" + stops.length);
+	}
+</script>
+</body>
+</html>

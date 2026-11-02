@@ -436,6 +436,114 @@ ok("normalizeConfig: 非法 direction 被丢弃,老配置不受影响", (() => {
 	return bad.gradient.direction === undefined && old.gradient.direction === undefined && old.gradient.enabled === true;
 })());
 
+console.log("== 逐字符配色:字素切分与区间解析 ==");
+ok("splitGraphemes: 中文按字切", T.splitGraphemes("正在反代").join("|") === "正|在|反|代");
+ok("splitGraphemes: emoji ZWJ 组合算一个字符", T.splitGraphemes("a👨‍👩‍👧b").length === 3);
+ok("splitGraphemes: 空值安全", T.splitGraphemes("").length === 0 && T.splitGraphemes(null).length === 0);
+ok("parseCharColorOverrides: 单值与区间都认", (() => {
+	const p = T.parseCharColorOverrides("0:#ff0000, 3-5:#00ff88");
+	return p.list.length === 2 && p.invalid.length === 0
+		&& p.list[0].from === 0 && p.list[0].to === 0
+		&& p.list[1].from === 3 && p.list[1].to === 5;
+})());
+ok("parseCharColorOverrides: 倒序区间自动翻转", (() => {
+	const p = T.parseCharColorOverrides("5-3:#00ff88");
+	return p.list.length === 1 && p.list[0].from === 3 && p.list[0].to === 5;
+})());
+ok("parseCharColorOverrides: rgb() 里的逗号不切散", (() => {
+	const p = T.parseCharColorOverrides("0:rgb(255,0,0)");
+	return p.list.length === 1 && p.list[0].color === "rgb(255,0,0)" && p.invalid.length === 0;
+})());
+ok("parseCharColorOverrides: 缺冒号 / 非法色 / 越界索引都进 invalid", (() => {
+	const a = T.parseCharColorOverrides("0#ff0000");
+	const b = T.parseCharColorOverrides("0:bad;color");
+	const c = T.parseCharColorOverrides("999:#fff");
+	return a.invalid.length === 1 && b.invalid.length === 1 && c.invalid.length === 1
+		&& a.list.length === 0 && b.list.length === 0 && c.list.length === 0;
+})());
+ok("formatCharColorOverrides: 与解析互逆", (() => {
+	const text = "0:#ff0000, 3-5:#00ff88";
+	return T.formatCharColorOverrides(T.parseCharColorOverrides(text).list) === text;
+})());
+
+console.log("== 逐字符配色:取色与停靠点 ==");
+ok("charColorAt: 调色板循环", T.charColorAt(0, ["#a", "#b", "#c"], []) === "#a"
+	&& T.charColorAt(3, ["#a", "#b", "#c"], []) === "#a"
+	&& T.charColorAt(4, ["#a", "#b", "#c"], []) === "#b");
+ok("charColorAt: 区间覆盖优先于循环", T.charColorAt(1, ["#a", "#b"], [{ from: 1, to: 1, color: "#z" }]) === "#z");
+ok("charColorStops: 按字素出停靠点且位置递增", (() => {
+	const stops = T.charColorStops("abc", ["#111111", "#222222"], [], (s) => s.length * 10);
+	return stops.length === 3 && stops[0].to === 10 && stops[2].to === 30
+		&& stops[0].color === "#111111" && stops[1].color === "#222222" && stops[2].color === "#111111";
+})());
+ok("charColorStops: 测量失败返回空(调用方据此回退)", T.charColorStops("abc", ["#111111"], [], () => NaN).length === 0);
+ok("charColorStops: 非法色板直接返回空(不接管文字)", T.charColorStops("abc", ["bad;color"], [], (s) => s.length * 10).length === 0);
+ok("charColorStops: 组合字符算一个字素,零宽也不让停靠点倒序", (() => {
+	// "a" + 组合重音 = 一个字素簇(Intl.Segmenter 口径),所以是 2 个停靠点而不是 3 个
+	const stops = T.charColorStops("a\u0301b", ["#111111", "#222222"], [], (s) => (s.length <= 2 ? 0 : 10));
+	return stops.length === 2 && stops.every((s) => s.to >= s.from) && stops[1].to === 10;
+})());
+
+console.log("== 逐字符配色:背景与静态 CSS ==");
+ok("charColorBackground: keepShimmer 出两层(高光 + 逐字符)", (() => {
+	const bg = T.charColorBackground({ text: "abc", palette: ["#111111", "#222222"], overrides: [], measure: (s) => s.length * 10, shimmer: true });
+	return bg !== null && bg.image.split("linear-gradient").length === 3 && bg.size.split(",").length === 2
+		&& bg.repeat === "repeat-x,no-repeat" && bg.size.indexOf("30.00px") >= 0;
+})());
+ok("charColorBackground: 关掉流光只留一层", (() => {
+	const bg = T.charColorBackground({ text: "abc", palette: ["#111111", "#222222"], overrides: [], measure: (s) => s.length * 10, shimmer: false });
+	return bg !== null && bg.image.split("linear-gradient").length === 2 && bg.repeat === "no-repeat" && bg.size.indexOf(",") < 0;
+})());
+ok("charColorBackground: 不产生 NaN", (() => {
+	const bg = T.charColorBackground({ text: "abc", palette: ["#111111"], overrides: [], measure: (s) => s.length * 10, shimmer: true });
+	return bg.image.indexOf("NaN") < 0 && bg.size.indexOf("NaN") < 0;
+})());
+ok("charColorBackground: 空文本 / 空色板返回 null", (() => {
+	return T.charColorBackground({ text: "", palette: ["#111111"], overrides: [], measure: (s) => s.length * 10, shimmer: true }) === null
+		&& T.charColorBackground({ text: "abc", palette: [], overrides: [], measure: (s) => s.length * 10, shimmer: true }) === null;
+})());
+ok("charColorBaseCss: 含裁切 / 关键帧 / 减少动效", (() => {
+	const css = T.charColorBaseCss(4, "rtl", true);
+	return css.indexOf("background-clip:text") >= 0
+		&& css.indexOf("@keyframes dsh-status-rotator-charflow") >= 0
+		&& css.indexOf("prefers-reduced-motion") >= 0;
+})());
+ok("charColorBaseCss: 压住整句渐变的 flow 动画(否则色块会滚)", (() => {
+	const css = T.charColorBaseCss(4, "rtl", false);
+	return css.indexOf("animation:none") >= 0 && css.indexOf("@keyframes") < 0;
+})());
+ok("charColorBaseCss: ltr 反向", T.charColorBaseCss(4, "ltr", true).indexOf("animation-direction:reverse") >= 0);
+
+console.log("== 逐字符配色:配置归一化与颜色换算 ==");
+ok("normalizeCharColors: 布尔简写", JSON.stringify(T.normalizeCharColors(true)) === '{"enabled":true}');
+ok("normalizeCharColors: 非法色被过滤", T.normalizeCharColors({ palette: ["#fff", "bad;x", "#000"] }).palette.length === 2);
+ok("normalizeCharColors: 调色板超量截断到上限", T.normalizeCharColors({ palette: new Array(50).fill("#fff") }).palette.length === T.CHAR_COLOR_MAX_PALETTE);
+ok("normalizeCharColors: null / 空对象返回 null(保持默认)", T.normalizeCharColors(null) === null && T.normalizeCharColors({}) === null);
+ok("normalizeConfig: gradient 接受 charColors", (() => {
+	const out = T.normalizeConfig({ gradient: { charColors: { enabled: true, palette: ["#111", "#222"], overrides: [{ from: 1, to: 2, color: "#333" }], keepShimmer: false } } });
+	return out.gradient.charColors.enabled === true && out.gradient.charColors.palette.length === 2
+		&& out.gradient.charColors.overrides.length === 1 && out.gradient.charColors.keepShimmer === false;
+})());
+ok("normalizeConfig: 没配 charColors 时老配置行为不变", (() => {
+	const old = T.normalizeConfig({ gradient: { enabled: true, colors: ["#111", "#222"] } });
+	return old.gradient.charColors === undefined && old.gradient.enabled === true;
+})());
+ok("hsvToRgb: 三原色", JSON.stringify(T.hsvToRgb(0, 1, 1)) === '{"r":255,"g":0,"b":0}'
+	&& JSON.stringify(T.hsvToRgb(120, 1, 1)) === '{"r":0,"g":255,"b":0}'
+	&& JSON.stringify(T.hsvToRgb(240, 1, 1)) === '{"r":0,"g":0,"b":255}');
+ok("rgbToHex / hexToRgb: 往返一致", (() => {
+	const hex = T.rgbToHex(255, 128, 0);
+	const back = T.hexToRgb(hex);
+	return hex === "#ff8000" && back.r === 255 && back.g === 128 && back.b === 0;
+})());
+ok("hexToRgb: 短写与非法值", T.hexToRgb("#f80").r === 255 && T.hexToRgb("zzz") === null && T.hexToRgb("") === null);
+ok("rgbToHsv: 与 hsvToRgb 往返一致", (() => {
+	const rgb = T.hsvToRgb(200, 0.5, 0.8);
+	const hsv = T.rgbToHsv(rgb.r, rgb.g, rgb.b);
+	const back = T.hsvToRgb(hsv.h, hsv.s, hsv.v);
+	return back.r === rgb.r && back.g === rgb.g && back.b === rgb.b;
+})());
+
 console.log("== 实时引擎纯函数 ==");
 ok("新宿主流式计数:历史不算、重复不算、推理/正文/工具参数均计入", (() => {
 	const count = T.createStreamCharCounter();
@@ -855,6 +963,45 @@ ok("拒绝非法 enabledPacks", !accepts({ enabledPacks: [1] }) && !accepts({ en
 		const keep = node.sanitizeConfigDocument({ config: { gradient: { direction: "ltr" } } });
 		const drop = node.sanitizeConfigDocument({ config: { gradient: { direction: "left" } } });
 		return keep.config.gradient.direction === "ltr" && drop.config.gradient.direction === undefined;
+	})());
+	ok("sanitizeConfigDocument: 逐字符配色走同一套颜色白名单", (() => {
+		const out = node.sanitizeConfigDocument({
+			config: { gradient: { charColors: { enabled: true, palette: ["#111111", "red;}html{display:none}", "#222222"] } } },
+		});
+		return JSON.stringify(out.config.gradient.charColors.palette) === JSON.stringify(["#111111", "#222222"]);
+	})());
+	ok("sanitizeConfigDocument: 逐字符配色的区间覆盖校验索引与颜色", (() => {
+		const out = node.sanitizeConfigDocument({
+			config: {
+				gradient: {
+					charColors: {
+						overrides: [
+							{ from: 1, to: 2, color: "#00ff88" },
+							{ from: 5, to: 3, color: "#111111" },
+							{ from: 0, to: 0, color: "red;}x{y:1" },
+							{ from: 999, to: 999, color: "#333333" },
+							{ from: -1, to: 0, color: "#444444" },
+						],
+					},
+				},
+			},
+		});
+		const list = out.config.gradient.charColors.overrides;
+		// 倒序区间翻转、非法色丢弃、越界索引丢弃;按 from 排序
+		return list.length === 2
+			&& list[0].from === 1 && list[0].to === 2 && list[0].color === "#00ff88"
+			&& list[1].from === 3 && list[1].to === 5 && list[1].color === "#111111";
+	})());
+	ok("sanitizeConfigDocument: 逐字符配色超量截断", (() => {
+		const out = node.sanitizeConfigDocument({
+			config: { gradient: { charColors: { palette: new Array(50).fill("#ffffff"), overrides: new Array(100).fill({ from: 0, to: 0, color: "#ffffff" }) } } },
+		});
+		const cc = out.config.gradient.charColors;
+		return cc.palette.length === 32 && cc.overrides.length === 1;
+	})());
+	ok("sanitizeConfigDocument: 逐字符配色非法输入被整块丢弃(保持默认)", (() => {
+		const out = node.sanitizeConfigDocument({ config: { gradient: { charColors: { enabled: "yes", palette: "nope" } } } });
+		return out.config.gradient.charColors === undefined;
 	})());
 	ok("sanitizeConfigDocument: 数值钳制(intervalMs/danmaku.maxCount)", (() => {
 		const out = node.sanitizeConfigDocument({ config: { intervalMs: 1, danmaku: { intervalMs: 1, maxCount: 99999, zIndex: -2147483648 } } });

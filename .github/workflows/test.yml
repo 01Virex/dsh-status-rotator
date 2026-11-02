@@ -130,3 +130,10 @@ jobs:
       #(MutationObserver 接管 / ResizeObserver 截断 / 服务晚就绪的限次重试)一起钉住。
       - name: Fallback rescan interval + event-driven fallbacks (#166)
         run: node scripts/run-issue-166-rescan-test.cjs
+
+      # 逐字符配色:单元素双层背景 + 逐字符硬停靠点。这条钉住「不新增逐字符 DOM」的
+      # 全部契约 —— 调色板循环、区间覆盖、流光层开关、关闭后内联属性清空、非法配色
+      # 不接管文字(否则文字是 color:transparent,会直接看不见),以及打字机逐字输出时
+      # 停靠点仍按**整句宽**算(颜色不串位的关键)。
+      - name: Per-character colors (palette / overrides / shimmer / fallback)
+        run: node scripts/run-char-colors-test.cjs
