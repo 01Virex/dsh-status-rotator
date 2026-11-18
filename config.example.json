@@ -142,7 +142,8 @@
             "glow": false,
             "glowColor": "",
             "animation": "none",
-            "spinner": "none"
+            "spinner": "none",
+            "color": ""
         }
     },
     "phrases": {},

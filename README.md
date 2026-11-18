@@ -180,7 +180,7 @@ Open Settings in the bottom-left of DSH and a new **Status Texts** page appears 
 **Appearance**
 
 - Font weight, shared by the status line and danmaku;
-- **Rainbow gradient**: enable toggle, palette mode (follow the interface light/dark, or force day/night), flow direction (right-to-left / left-to-right), separate day + night color sequences, flow speed;
+- **Text color**: solid / rainbow as two mutually exclusive modes (rainbow by default). Solid keeps just a color row (swatch + HEX input + reset) and a preview; empty follows the interface text color. Rainbow keeps palette mode, flow direction, separate day + night color sequences and flow speed, folded under Rainbow settings; per-character colors are a rainbow sub-capability in their own fold;
 - **Danmaku**: enable toggle, spawn interval, cross duration, random font-size range, rainbow mode + palette, opacity, max concurrent bullets, layer z-index and phrase scope.
 
 **Behavior**
@@ -465,16 +465,36 @@ So `{pending}` answers exactly one question — *is dsh waiting for me right now
 
 </details>
 
-## Rainbow Gradient
+## Text color
 
 <details>
-<summary>Palettes and gradient configuration</summary>
+<summary>Solid and rainbow modes</summary>
 
-Status text is drawn with an animated rainbow gradient by default (text only, not the clock). Since v0.22.0 there are **two palettes** — night (dark) and day (light) — following the interface theme (`mode: "auto"`; `"day"` / `"night"` forces one) and re-coloring live; `direction` is `"rtl"` (default) or `"ltr"` to match the typewriter (issue #41). Disable or recolor it in the config:
+Status text uses one of two **mutually exclusive** modes — **solid** or **rainbow** — picked by the segmented control at the right of the Text color group header (config: `gradient.enabled`; **rainbow is the default**, so default configs and fresh installs look unchanged; turning the gradient off selects solid). Both modes color the phrase only, never the clock. The first screen keeps just the mode control and a preview: solid adds one color row, while the rainbow palette options and per-character colors each live in their own fold.
+
+### Solid (rainbow off)
+
+With `gradient.enabled: false` the whole phrase uses one flat color instead of a moving gradient. The color lives in `appearance.color`; **empty = follow the interface text color**:
+
+```jsonc
+"appearance": {
+    "color": "#4da6ff"                       // solid color; empty string (default) = follow the interface text color
+}
+```
+
+- **Empty means follow the interface**: nothing is hard-coded — the plugin uses the host token `var(--dsw-alias-label-secondary)`, so it tracks light/dark theme switches;
+- Only safe colors are accepted (`#rrggbb` / `rgb()` / `hsl()` / color names); invalid values are dropped on both sides and fall back to following the interface;
+- The key is ignored while rainbow mode is on.
+
+**Settings**: Settings → Status Texts → Appearance → Text color → **Solid**. The first screen is just a Color row (swatch + HEX input + Reset) and a preview line; leave the input empty to follow the interface.
+
+### Rainbow (default)
+
+With `gradient.enabled: true` (the default) the phrase is drawn with an animated rainbow gradient. Since v0.22.0 there are **two palettes** — night (dark) and day (light) — following the interface theme (`mode: "auto"`; `"day"` / `"night"` forces one) and re-coloring live; `direction` is `"rtl"` (default) or `"ltr"` to match the typewriter (issue #41). Customize it in the config; turning the gradient off switches back to solid:
 
 ```jsonc
 "gradient": {
-    "enabled": false,                          // false to disable; true for default colors
+    "enabled": true,                           // true = rainbow (default); false = solid, text uses appearance.color
     "mode": "auto",                            // auto follows the interface light/dark theme; day / night forces one
     "direction": "rtl",                        // rtl right-to-left (default); ltr left-to-right (matches the typewriter)
     "colors": ["#ff5f6d", "#00ff88", "#4da6ff"], // night (dark theme) color sequence (at least 2, first/last cycle)
@@ -485,9 +505,11 @@ Status text is drawn with an animated rainbow gradient by default (text only, no
 
 Existing configs that only set `colors` keep using it in both themes (nothing changes on upgrade); add `dayColors` to get a separate light-theme palette.
 
+**Settings**: Settings → Status Texts → Appearance → Text color → **Rainbow**. The palette options live in the Rainbow settings fold, whose summary shows the current values (for example "Follow interface (light/dark) · 4 s per loop · Right to left (default)"); palette mode, flow direction, flow speed and colors are inside, and the day palette is a nested fold.
+
 ### Per-character colors
 
-Turn the whole-sentence gradient into **one color per character**: colors cycle through `palette` by **grapheme cluster** (an emoji or a combining sequence counts as one character), and `overrides` repaint specific index ranges. Off by default; when off, behavior is exactly as before.
+Per-character colors are a **sub-capability of rainbow**, folded under Per-character colors (the summary shows On / Off): turn the whole-sentence gradient into **one color per character** — colors cycle through `palette` by **grapheme cluster** (an emoji or a combining sequence counts as one character), and `overrides` repaint specific index ranges. Off by default; when off, behavior is exactly as before. It has no effect in solid mode, and the settings page hides it there.
 
 ```jsonc
 "charColors": {
@@ -505,13 +527,13 @@ Turn the whole-sentence gradient into **one color per character**: colors cycle 
 | `overrides` | `[]` | `[{ from, to, color }]` range overrides: both ends inclusive, `from` ≤ `to` (swapped values are corrected), indexes up to 200, at most 64 entries; a matched range wins over the `palette` cycle |
 | `keepShimmer` | `true` | Overlay a moving highlight on the per-character colors, keeping the original shimmer |
 
-**Settings**: Settings → Status Texts → Appearance → Rainbow gradient → Per-character colors. Edit the overrides in one text field with the syntax `0:#ff0000, 3-5:#00ff88`:
+**Settings**: Settings → Status Texts → Appearance → Text color → Rainbow → Per-character colors. Edit the overrides in one text field with the syntax `0:#ff0000, 3-5:#00ff88`:
 
 - separate entries with commas; an index is a single value or an `a-b` range (both ends inclusive);
 - colors accept `#rrggbb` / `rgb()` / `hsl()` / color names;
 - commas inside `rgb()` are not treated as separators.
 
-**Relation to the whole-sentence gradient**: when per-character colors are on they take over the text and the whole-sentence gradient no longer acts as the base layer; `keepShimmer` adds a moving highlight on top so the flow still looks alive.
+**Relation to the whole-sentence gradient**: when per-character colors are on they take over the text and the whole-sentence gradient no longer acts as the base layer; `keepShimmer` adds a moving highlight on top so the flow still looks alive. The capability only exists in rainbow mode.
 
 Rendering uses a single element with a two-layer background and hard per-character stops — no per-character DOM — so the typewriter, truncation fade, theme switching and accessibility all behave as before. Stops are measured from canvas prefix widths, so colors never drift while the typewriter reveals the text. Invalid colors or failed measurements fall back to the previous behavior; text never goes transparent.
 
@@ -531,11 +553,13 @@ Everything that used to be limited to the gradient and the font weight now has a
     "glow": false,           // soft halo around the text
     "glowColor": "",         // empty = first colour of the gradient palette
     "animation": "none",     // none | breathe | glitch
-    "spinner": "none"        // none | ring | bar
+    "spinner": "none",       // none | ring | bar
+    "color": ""              // solid mode (rainbow off); empty = follow the interface text color
 }
 ```
 
 - **Every default means "change nothing"** — a config without this block renders exactly as before;
+- `color` only applies in solid mode (`gradient.enabled: false`); empty means follow the interface text color — see [Text color](#text-color);
 - The **theme gallery** ships five packs (`classic` / `neon` / `terminal` / `candy` / `glitch`); picking one writes both the appearance and the gradient palette, and every field stays editable afterwards;
 - `animation` and `spinner` are attached to the plugin's own text span as CSS classes, so the host's own text and clock are never touched; `breathe` and `glitch` are dropped under `prefers-reduced-motion`;
 - The **activity indicator** shows "work is happening", not a percentage - the host exposes no turn progress;
@@ -794,7 +818,7 @@ Upstream changes apply only to packs you have not explicitly customized: a pack 
 | `debug` | false | Console diagnostic logs |
 | `fontWeight` | `"inherit"` | Font weight of the status text and the danmaku: a number (1–1000; typical 100–900) or a CSS keyword (`normal`/`bold`/`bolder`/`lighter`); `"inherit"` follows the UI (default; danmaku keeps its built-in 600) |
 | `labelSource` | `"phrases"` | Status line text source: `"phrases"` rotates the phrase bank; `"host"` uses the host text only (`Deep diving...` / `深度求索中`) with the 0.1.6 `.turnStatus` look. With an empty bank both modes fall back to the host text — see [Status line text source](#status-line-text-source-label-source) |
-| `gradient` | see above | Rainbow gradient: `false` / `true` / `{enabled, mode, direction, colors, dayColors, speed}` (`mode`: auto follows light/dark, day / night forces one; `direction`: rtl default / ltr left-to-right) |
+| `gradient` | see above | Text color: `false` = solid (text uses `appearance.color`; empty follows the interface text color) / `true` = rainbow (default) / `{enabled, mode, direction, colors, dayColors, speed}`; rainbow options in [Text color](#text-color) (`mode`: auto follows light/dark, day / night forces one; `direction`: rtl default / ltr left-to-right) |
 | `whaleTail` | false | Keep the whale-tail icon in the DSH 0.2.0 running row; enable it on the Appearance page |
 | `whaleTailMotion` | `{enabled:false, mode:"tps", animation:"wag", tpsTiers:3}` | Action and speed. `official` is the 150-frame official original sway; `randomActions` restricts timed and tool-triggered switching. Estimated tok/s starts at 1 cycle/s and uses levels 2–5 capped at 1 / 1.5 / 2 / 2.5. Override with a custom 1–10 cap or choose continuous `0`. Fixed speed remains 0.25–6 cycles/s. |
 | `title` | see above | Tab title rotation: `false` / `{enabled, templates, idleTemplate, intervalMs}` |
