@@ -1003,6 +1003,29 @@ ok("拒绝非法 enabledPacks", !accepts({ enabledPacks: [1] }) && !accepts({ en
 		const out = node.sanitizeConfigDocument({ config: { gradient: { charColors: { enabled: "yes", palette: "nope" } } } });
 		return out.config.gradient.charColors === undefined;
 	})());
+	console.log("== 文字颜色:单色 / 炫彩 互斥 ==");
+	ok("DEFAULT_CONFIG.appearance.color 默认空(跟随界面)", T.DEFAULT_CONFIG.appearance.color === "");
+	ok("solidTextColor: 空色值 → 跟随界面令牌", T.solidTextColor({ color: "" }) === T.SOLID_FOLLOW_COLOR && T.solidTextColor({}) === T.SOLID_FOLLOW_COLOR);
+	ok("solidTextColor: 自定义色值原样返回", T.solidTextColor({ color: "#5fd4ff" }) === "#5fd4ff");
+	ok("solidTextColor: 非法色值退回跟随界面(不会被拼进内联样式)", T.solidTextColor({ color: "red;}body{display:none" }) === T.SOLID_FOLLOW_COLOR);
+	ok("normalizeAppearance: 接受 color(含空串)", (() => {
+		const empty = T.normalizeAppearance({ color: "" });
+		const hex = T.normalizeAppearance({ color: "#00ff88" });
+		return empty.color === "" && hex.color === "#00ff88";
+	})());
+	ok("normalizeAppearance: 非法 color 被丢弃", (() => {
+		const bad = T.normalizeAppearance({ color: "red;}body{x:1" });
+		return bad === null || bad.color === undefined;
+	})());
+	ok("normalizeConfig: appearance.color 落进归一化结果", T.normalizeConfig({ appearance: { color: "#5fd4ff" } }).appearance.color === "#5fd4ff");
+	ok("sanitizeConfigDocument: appearance.color 走颜色白名单(空串合法)", (() => {
+		const keep = node.sanitizeConfigDocument({ config: { appearance: { color: "#5fd4ff" } } });
+		const empty = node.sanitizeConfigDocument({ config: { appearance: { color: "" } } });
+		const bad = node.sanitizeConfigDocument({ config: { appearance: { color: "red;}body{x:1" } } });
+		return keep.config.appearance.color === "#5fd4ff" && empty.config.appearance.color === ""
+			&& (bad.config.appearance === undefined || bad.config.appearance.color === undefined);
+	})());
+
 	ok("sanitizeConfigDocument: 数值钳制(intervalMs/danmaku.maxCount)", (() => {
 		const out = node.sanitizeConfigDocument({ config: { intervalMs: 1, danmaku: { intervalMs: 1, maxCount: 99999, zIndex: -2147483648 } } });
 		return out.config.intervalMs === 250 && out.config.danmaku.intervalMs === 200 && out.config.danmaku.maxCount === 60 && out.config.danmaku.zIndex === -1000;

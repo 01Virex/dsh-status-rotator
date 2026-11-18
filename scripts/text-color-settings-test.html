@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>text-color-settings-test</title>
+<style>
+	html, body { margin: 0; padding: 16px; background: #fff; color: #1d2026;
+		--dsw-alias-label-primary:#1d2026; --dsw-alias-label-primary-foreground:#fff; --dsw-alias-label-secondary:#666b75;
+		--dsw-alias-label-tertiary:#858a94; --dsw-alias-label-dimmed:#969ba4; --dsw-alias-border-l4:#d4d6da;
+		--dsw-alias-border-l3:#e1e3e6; --dsw-alias-border-l2:#e8eaed; --dsw-alias-bg-layer-3:#fff; --dsw-alias-bg-layer-2:#f7f8fa;
+		--dsw-alias-brand-primary:#121418; --dsw-alias-state-error-primary:#c52838; --dsw-alias-interactive-bg-hover:rgba(0,0,0,.06);
+		font: 400 13px/1.5 system-ui, "Segoe UI", "PingFang SC", sans-serif; }
+	#mount { max-width: 720px }
+</style>
+</head>
+<body>
+<!--
+	「文字颜色」设置组的真浏览器回归:单色 / 炫彩 互斥 + 保存 + 恢复默认。
+
+	钉住的契约:
+	  ① 组里只有一个模式分段控件(不是两个独立开关),默认跟随配置;
+	  ② 单色态只露颜色行;炫彩态把参数收进折叠(首屏不再一堆控件);
+	  ③ 改色 / 恢复默认真的写进 PUT 的 appearance.color;
+	  ④ 切换模式真的写进 PUT 的 gradient.enabled;
+	  ⑤ 预览跟着当前模式变(它是 hint 的替代品,不能失灵)。
+-->
+<div id="mount"></div>
+<div id="verdict">running…</div>
+<script src="./settings-harness.js"></script>
+<script>
+	// 模块加载器桩必须先于 lib/client.js 存在:插件体第一件事就是 __ModuleLoader__.load()
+	createSettingsHarness({}).applyPlugin();
+</script>
+<script src="../lib/client.js"></script>
+<script>
+	window.__RESULTS__ = [];
+	window.__RESULTS_DONE__ = false;
+	window.__SETTINGS_TAB__ = "appearance";
+	const h = createSettingsHarness({});
+	const R = h.R;
+	window.__RESULTS__ = h.results;
+	const sleep = h.sleep;
+	window.onerror = (msg, src, line) => R("运行时异常", false, String(msg) + " @" + line);
+
+	const VISUAL = (t) => t("状态栏样式预览");   // 仅用于区分文案,不做断言
+
+	// ══ 文档替身:炫彩开启(默认)+ 无自定义单色 ══
+	const DOC = {
+		config: {
+			intervalMs: 10000, typeSpeedMs: 30, longAfterMs: 60000, reloadIntervalMs: 15000,
+			liveTickMs: 1000, rescanIntervalMs: 10000, fontWeight: "inherit", labelSource: "phrases",
+			appearance: { color: "" },
+			gradient: {
+				enabled: true, mode: "auto", direction: "rtl",
+				colors: ["#ff5f6d", "#ffc371", "#ffdd55", "#7dff7d", "#5fd4ff", "#a78bfa", "#ff8adb"],
+				dayColors: ["#d92b4b", "#c2410c", "#a16207", "#15803d", "#0e7490", "#6d28d9", "#be185d"],
+				speed: 4,
+				charColors: { enabled: false, palette: ["#ff5f6d", "#ffc371"], overrides: [], keepShimmer: true },
+			},
+		},
+		packs: [], phrases: [], enabledPacks: [],
+	};
+	window.__PUTS__ = [];
+	window.__DOC__ = DOC;
+	window.fetch = async (url, opts) => {
+		const method = (opts && opts.method) || "GET";
+		const reply = (payload) => ({
+			ok: true, status: 200,
+			headers: { get: () => "application/json" },
+			json: async () => JSON.parse(JSON.stringify(payload)),
+			text: async () => JSON.stringify(payload),
+		});
+		if (method === "PUT") {
+			let body = null;
+			try { body = JSON.parse(opts.body); } catch (error) { body = null; }
+			window.__PUTS__.push(body);
+			if (body) window.__DOC__ = body;
+			return reply({ ok: true, mirror: true });
+		}
+		return reply(window.__DOC__ || DOC);
+	};
+
+	(async () => {
+		try {
+			h.applyPlugin();
+			window.__PLUGIN__.apply(h.defaultCtx);
+			const t = (key) => h.rawTranslate("status-rotator", key);
+			R("插件注册了设置页组件", typeof h.settingsComponent() === "function");
+			if (typeof h.settingsComponent() !== "function") { window.__RESULTS_DONE__ = true; return; }
+			h.mount(h.settingsComponent(), { t }, document.getElementById("mount"));
+			await until(() => document.querySelector(".dsh-sr-seg-btn") !== null, 4000);
+			// 等配置读完(locked = loading;控件在 loading 期间是 disabled,点了没反应)
+			await until(() => {
+				const b = document.querySelector(".dsh-sr-seg-btn");
+				return !!b && !b.disabled;
+			}, 6000);
+
+			const segs = () => Array.from(document.querySelectorAll(".dsh-sr-seg-btn"));
+			const advs = () => Array.from(document.querySelectorAll(".dsh-sr-adv"));
+			const colorRow = () => document.querySelector(".dsh-sr-color-row");
+			const hexInput = () => document.querySelector(".dsh-sr-hex");
+			const preview = () => document.querySelector(".dsh-sr-preview-text");
+			const resetBtn = () => Array.from(document.querySelectorAll(".dsh-sr-btn")).find((b) => b.textContent === t("reset"));
+
+			// ① 只有一个模式控件,两个选项
+			R("组里只有一个模式分段控件", segs().length === 2, "seg=" + segs().length);
+			R("分段控件可达(role=radio)", segs().every((b) => b.getAttribute("role") === "radio"));
+			R("文案是「单色 / 炫彩」", segs().map((b) => b.textContent).join("/") === t("textColor.mode.solid") + "/" + t("textColor.mode.rainbow"),
+				segs().map((b) => b.textContent).join("/"));
+
+			// ② 默认炫彩:单色行不出现,两个折叠在
+			R("默认(炫彩)不显示单色颜色行", colorRow() === null);
+			R("默认(炫彩)显示 2 个折叠(炫彩设置 / 逐字符配色)", advs().length === 2, "adv=" + advs().length);
+			R("默认(炫彩)选中的是炫彩", segs()[1].getAttribute("aria-checked") === "true");
+			R("炫彩态预览是渐变裁切", String(preview().style.webkitBackgroundClip || preview().style.backgroundClip) === "text",
+				"clip=" + (preview().style.webkitBackgroundClip || preview().style.backgroundClip));
+
+			// ③ 切到单色:颜色行出现、折叠消失
+			segs()[0].click();
+			await until(() => colorRow() !== null, 3000);
+			R("切到单色后出现颜色行", colorRow() !== null);
+			R("切到单色后 2 个折叠都不显示", advs().length === 0, "adv=" + advs().length);
+			R("切到单色后选中的是单色", segs()[0].getAttribute("aria-checked") === "true");
+			R("单色态预览是实色(不是透明填充)",
+				String(preview().style.color) !== "" && String(preview().style.color) !== "transparent",
+				"color=" + preview().style.color);
+
+			// ④ 改色 → 写盘
+			const before = window.__PUTS__.length;
+			const input = hexInput();
+			input.value = "#00ff88";
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+			input.dispatchEvent(new Event("change", { bubbles: true }));
+			await sleep(1200);
+			const put = window.__PUTS__.slice(before).filter((d) => d && d.config && d.config.appearance).pop();
+			R("改单色后发出了 PUT 且 appearance.color = #00ff88", !!put && put.config.appearance.color === "#00ff88",
+				put ? JSON.stringify(put.config.appearance.color) : "无 PUT");
+			R("改单色后 PUT 里 gradient.enabled = false(模式也一起落盘)", !!put && put.config.gradient && put.config.gradient.enabled === false,
+				put && put.config.gradient ? JSON.stringify(put.config.gradient.enabled) : "无");
+
+			// ⑤ 恢复默认 → color 回到空串
+			const reset = resetBtn();
+			R("单色偏离默认时出现「恢复默认」", !!reset);
+			if (reset) reset.click();
+			await sleep(1200);
+			const put2 = window.__PUTS__.filter((d) => d && d.config && d.config.appearance).pop();
+			R("恢复默认后 appearance.color 回到空串(跟随界面)", !!put2 && put2.config.appearance.color === "",
+				put2 ? JSON.stringify(put2.config.appearance.color) : "无 PUT");
+
+			// ⑥ 切回炫彩 → gradient.enabled 写回 true
+			segs()[1].click();
+			await sleep(1200);
+			const put3 = window.__PUTS__.filter((d) => d && d.config && d.config.gradient).pop();
+			R("切回炫彩后 PUT 里 gradient.enabled = true", !!put3 && put3.config.gradient.enabled === true,
+				put3 ? JSON.stringify(put3.config.gradient.enabled) : "无 PUT");
+			R("切回炫彩后颜色行重新隐藏", colorRow() === null);
+		} catch (error) {
+			R("用例跑完(未抛异常)", false, String((error && error.stack) || error));
+		} finally {
+			try {
+				const failed = window.__RESULTS__.filter((r) => !r.pass);
+				const verdict = (window.__RESULTS__.length > 0 && failed.length === 0 ? "ALL-PASS " : "HAS-FAIL ")
+					+ window.__RESULTS__.map((r) => (r.pass ? "PASS " : "FAIL ") + r.name + (r.extra ? " [" + r.extra + "]" : "")).join(" | ");
+				document.title = verdict;
+				document.getElementById("verdict").textContent = verdict;
+			} catch (error) { /* ignore */ }
+			window.__RESULTS_DONE__ = true;
+		}
+	})();
+
+	async function until(fn, ms) {
+		const deadline = Date.now() + ms;
+		while (Date.now() < deadline) {
+			try { if (fn()) return true; } catch (error) { /* ignore */ }
+			await sleep(30);
+		}
+		return false;
+	}
+</script>
+</body>
+</html>

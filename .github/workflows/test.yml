@@ -137,3 +137,9 @@ jobs:
       # 停靠点仍按**整句宽**算(颜色不串位的关键)。
       - name: Per-character colors (palette / overrides / shimmer / fallback)
         run: node scripts/run-char-colors-test.cjs
+
+      # 文字颜色:单色 / 炫彩 互斥模式。这条钉住设置页这一次重构的契约 ——
+      # 组里只有一个模式分段控件(不是两个开关)、单色态只露颜色行、炫彩参数收进折叠、
+      # 改色 / 恢复默认 / 切模式都真的写进 PUT。
+      - name: Text color settings (solid vs rainbow, fold, save, reset)
+        run: node scripts/run-text-color-settings-test.cjs
