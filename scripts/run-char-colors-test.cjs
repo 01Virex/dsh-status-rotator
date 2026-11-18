@@ -32,7 +32,8 @@ const scenarios = [
 	{ query: "?case=typing", label: "逐字符配色:打字机锚定整句宽" },
 	{ query: "?case=gradient-on", label: "逐字符配色:与整句渐变同开时压掉 flow 动画" },
 	{ query: "?case=solid", label: "文字颜色:单色模式上色" },
-	{ query: "?case=solid-follow", label: "文字颜色:单色跟随界面" },
+	{ query: "?case=solid-default", label: "文字颜色:单色默认品牌蓝" },
+	{ query: "?case=solid-default-dark", label: "文字颜色:默认色不随主题变化" },
 	{ query: "?case=rainbow-wins", label: "文字颜色:炫彩优先于单色" },
 ];
 

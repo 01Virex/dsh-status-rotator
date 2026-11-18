@@ -1005,9 +1005,11 @@ ok("拒绝非法 enabledPacks", !accepts({ enabledPacks: [1] }) && !accepts({ en
 	})());
 	console.log("== 文字颜色:单色 / 炫彩 互斥 ==");
 	ok("DEFAULT_CONFIG.appearance.color 默认空(跟随界面)", T.DEFAULT_CONFIG.appearance.color === "");
-	ok("solidTextColor: 空色值 → 跟随界面令牌", T.solidTextColor({ color: "" }) === T.SOLID_FOLLOW_COLOR && T.solidTextColor({}) === T.SOLID_FOLLOW_COLOR);
+	ok("solidDefaultColor: 默认色是 DSH 品牌蓝 #4d6bfe", T.SOLID_DEFAULT_COLOR === "#4d6bfe");
+	ok("solidDefaultColor: 默认色不是宿主文字色令牌(否则等于没上色)", T.SOLID_DEFAULT_COLOR.indexOf("var(") < 0 && T.SOLID_DEFAULT_COLOR !== "inherit");
+	ok("solidTextColor: 空色值 → 默认品牌蓝(与主题无关,深浅色都同一个值)", T.solidTextColor({ color: "" }) === T.SOLID_DEFAULT_COLOR && T.solidTextColor({}) === T.SOLID_DEFAULT_COLOR);
 	ok("solidTextColor: 自定义色值原样返回", T.solidTextColor({ color: "#5fd4ff" }) === "#5fd4ff");
-	ok("solidTextColor: 非法色值退回跟随界面(不会被拼进内联样式)", T.solidTextColor({ color: "red;}body{display:none" }) === T.SOLID_FOLLOW_COLOR);
+	ok("solidTextColor: 非法色值退回默认品牌蓝(不会被拼进内联样式)", T.solidTextColor({ color: "red;}body{display:none" }) === T.SOLID_DEFAULT_COLOR);
 	ok("normalizeAppearance: 接受 color(含空串)", (() => {
 		const empty = T.normalizeAppearance({ color: "" });
 		const hex = T.normalizeAppearance({ color: "#00ff88" });

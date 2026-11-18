@@ -31,8 +31,6 @@
 	#box { width: 600px; padding: 12px }
 	/* 复刻 dsh 的 .EvIC1a_turnStatus:26px 高 / nowrap / inline-flex / 自带 shimmer 渐变 */
 	#status {
-		/* 单色「跟随界面」用的令牌:插件在没有自定义色时会写 var(--dsw-alias-label-secondary) */
-		--dsw-alias-label-secondary: #123456;
 		height: 26px; white-space: nowrap; display: inline-flex; align-items: center;
 		font: 500 14px/22px system-ui, "Segoe UI", sans-serif;
 		background-image: linear-gradient(90deg, #4d6bfe 0%, #4d6bfe 40%, #b8c6ff 50%, #4d6bfe 60%, #4d6bfe 100%);
@@ -136,8 +134,13 @@
 			config: Object.assign({}, base, { appearance: { color: "#00ff88" }, gradient: { enabled: false } }),
 			phrases: phrasesOf(SIX_TEXT),
 		},
-		// ⑪ 单色·跟随界面:appearance.color 为空 → 写宿主令牌
-		"solid-follow": {
+		// ⑪ 单色·留空:默认用插件品牌色(浅色主题加深版),不是宿主文字色
+		"solid-default": {
+			config: Object.assign({}, base, { gradient: { enabled: false } }),
+			phrases: phrasesOf(SIX_TEXT),
+		},
+		// ⑫ 单色·留空 + 深色主题:默认色是固定值,主题不该影响它
+		"solid-default-dark": {
 			config: Object.assign({}, base, { gradient: { enabled: false } }),
 			phrases: phrasesOf(SIX_TEXT),
 		},
@@ -366,6 +369,9 @@
 		}, ms || 5000);
 	};
 
+	// 深色主题档:插件读 body[data-ds-dark-theme],必须在 apply 之前打上
+	if (testCase === "solid-default-dark") document.body.setAttribute("data-ds-dark-theme", "");
+
 	(async () => {
 		try {
 			window.__PLUGIN__.apply(ctx);
@@ -394,7 +400,8 @@
 		if (testCase === "shimmer-off") return runShimmer(false);
 		if (testCase === "gradient-on") return runGradientOn();
 		if (testCase === "solid") return runSolid();
-		if (testCase === "solid-follow") return runSolidFollow();
+		if (testCase === "solid-default") return runSolidDefault();
+		if (testCase === "solid-default-dark") return runSolidDefaultDark();
 		if (testCase === "rainbow-wins") return runRainbowWins();
 		if (testCase === "fallback") return runFallback();
 		if (testCase === "invalid") return runInvalid();
@@ -533,17 +540,28 @@
 			injectedStyle() ? "cssLen=" + injectedStyle().textContent.length : "(无 style)");
 	}
 
-	// ⑪ 单色·跟随界面:空色值 → 写宿主令牌(换主题自动跟着走)
-	async function runSolidFollow() {
+	// ⑪ 单色·留空 → 默认品牌色(浅色主题档)
+	async function runSolidDefault() {
 		const rendered = await waitRendered(SIX_TEXT);
 		const span = textSpan();
 		const color = span ? String(getComputedStyle(span).color).replace(/\s/g, "") : "";
 		R("文案正常渲染", rendered, span ? JSON.stringify(span.textContent) : "");
-		R("跟随界面:空色值解析成宿主文字色令牌", color === "rgb(18,52,86)", "color=" + color);
-		R("跟随界面:内联写的是令牌而不是死色值",
-			!!span && String(span.style.color).indexOf("--dsw-alias-label-secondary") >= 0, span ? span.style.color : "");
-		R("跟随界面:同样接管宿主 shimmer",
+		// #4d6bfe = rgb(77,107,254)
+		R("留空:默认取 DSH 品牌蓝,不是宿主文字色", color === "rgb(77,107,254)", "color=" + color);
+		R("留空:内联写的是具体色值(不再写宿主令牌)",
+			!!span && span.style.color !== "" && String(span.style.color).indexOf("var(") < 0, span ? span.style.color : "");
+		R("留空:同样接管宿主 shimmer",
 			!!statusEl() && statusEl().classList.contains("dsh-status-rotator-host-gradient"));
+	}
+
+	// ⑫ 单色·留空 + 深色主题 → 默认色应与浅色主题一致(固定值)
+	async function runSolidDefaultDark() {
+		const rendered = await waitRendered(SIX_TEXT);
+		const span = textSpan();
+		const color = span ? String(getComputedStyle(span).color).replace(/\s/g, "") : "";
+		R("文案正常渲染", rendered, span ? JSON.stringify(span.textContent) : "");
+		// 默认色是固定值,不随主题分档
+		R("深色主题:默认色仍是同一个品牌蓝", color === "rgb(77,107,254)", "color=" + color);
 	}
 
 	// ⑫ 炫彩优先:炫彩开着时 appearance.color 不生效
