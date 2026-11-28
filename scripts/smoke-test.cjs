@@ -1005,8 +1005,9 @@ ok("拒绝非法 enabledPacks", !accepts({ enabledPacks: [1] }) && !accepts({ en
 	})());
 	console.log("== 文字颜色:单色 / 炫彩 互斥 ==");
 	ok("DEFAULT_CONFIG.appearance.color 默认空(跟随界面)", T.DEFAULT_CONFIG.appearance.color === "");
-	ok("solidDefaultColor: 默认色是 DSH 品牌蓝 #4d6bfe", T.SOLID_DEFAULT_COLOR === "#4d6bfe");
-	ok("solidDefaultColor: 默认色不是宿主文字色令牌(否则等于没上色)", T.SOLID_DEFAULT_COLOR.indexOf("var(") < 0 && T.SOLID_DEFAULT_COLOR !== "inherit");
+	ok("默认单色取 DSH 状态行的语义令牌 --dsw-alias-label-deep-diving", T.SOLID_DEFAULT_COLOR.indexOf("--dsw-alias-label-deep-diving") >= 0);
+	ok("默认单色不是通用文字色令牌(那等于没上色)", T.SOLID_DEFAULT_COLOR.indexOf("--dsw-alias-label-secondary") < 0 && T.SOLID_DEFAULT_COLOR.indexOf("--dsw-alias-label-primary") < 0);
+	ok("默认单色带老宿主回退链(静态品牌色 → 实测浅色值 #345eba)", T.SOLID_DEFAULT_COLOR.indexOf("--dsw-static-deepseek-500") >= 0 && T.SOLID_DEFAULT_COLOR.indexOf("#345eba") >= 0);
 	ok("solidTextColor: 空色值 → 默认品牌蓝(与主题无关,深浅色都同一个值)", T.solidTextColor({ color: "" }) === T.SOLID_DEFAULT_COLOR && T.solidTextColor({}) === T.SOLID_DEFAULT_COLOR);
 	ok("solidTextColor: 自定义色值原样返回", T.solidTextColor({ color: "#5fd4ff" }) === "#5fd4ff");
 	ok("solidTextColor: 非法色值退回默认品牌蓝(不会被拼进内联样式)", T.solidTextColor({ color: "red;}body{display:none" }) === T.SOLID_DEFAULT_COLOR);

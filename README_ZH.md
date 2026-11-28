@@ -180,7 +180,7 @@ dsh plugin --profile web add dsh-status-rotator
 **外观**
 
 - 字体粗细(状态文字与弹幕共用);
-- **文字颜色**:单色 / 炫彩两种互斥模式（默认炫彩）。单色首屏只有颜色（色块 + HEX 输入 + 恢复默认）与预览，留空用默认品牌蓝 `#4d6bfe`（DSH 品牌色，深浅两个主题下对比度都够）；炫彩保留配色模式、流动方向、白天 + 黑夜两套颜色序列与流动速度，收在「炫彩设置」折叠里；逐字符配色是炫彩的下级能力，单独收进折叠；
+- **文字颜色**:单色 / 炫彩两种互斥模式（默认炫彩）。单色首屏只有颜色（色块 + HEX 输入 + 恢复默认）与预览，留空用 DSH 状态行自己的默认色（语义令牌 `--dsw-alias-label-deep-diving`，浅色 `rgb(52,94,186)` / 深色 `rgb(125,154,222)`）；炫彩保留配色模式、流动方向、白天 + 黑夜两套颜色序列与流动速度，收在「炫彩设置」折叠里；逐字符配色是炫彩的下级能力，单独收进折叠；
 - **弹幕**:启用开关、发射间隔、穿越时长、随机字号范围、炫彩开关 + 色板、透明度、同屏上限、层级与文案范围。
 
 **行为**
@@ -474,11 +474,11 @@ dsh plugin --profile web add dsh-status-rotator
 
 ### 单色（炫彩关闭）
 
-`gradient.enabled` 为 `false` 时是单色：整句用同一种颜色，不做流动。颜色写在 `appearance.color`，**留空 = 默认品牌蓝 `#4d6bfe`**（DSH 品牌色）：
+`gradient.enabled` 为 `false` 时是单色：整句用同一种颜色，不做流动。颜色写在 `appearance.color`，**留空 = DSH 状态行的默认色**（直接引用宿主语义令牌 `--dsw-alias-label-deep-diving`）：
 
 ```jsonc
 "appearance": {
-    "color": "#4da6ff"                         // 单色；空串（默认）= 品牌蓝 #4d6bfe
+    "color": "#4da6ff"                         // 单色；空串（默认）= DSH 状态行默认色
 }
 ```
 
@@ -554,12 +554,12 @@ dsh plugin --profile web add dsh-status-rotator
     "glowColor": "",         // 留空 = 用渐变色板首色
     "animation": "none",     // none | breathe 呼吸 | glitch 故障风
     "spinner": "none",       // none | ring 环形 | bar 条形
-    "color": ""              // 单色（炫彩关闭）时生效；空 = 品牌蓝 #4d6bfe
+    "color": ""              // 单色（炫彩关闭）时生效；空 = DSH 状态行默认色
 }
 ```
 
 - **每个默认值都表示「什么都不改」** —— 没有这个块的配置,观感与之前完全一致;
-- `color` 只在单色模式（`gradient.enabled: false`）下生效，留空 = 默认品牌蓝 `#4d6bfe`，见[文字颜色](#文字颜色);
+- `color` 只在单色模式（`gradient.enabled: false`）下生效，留空 = DSH 状态行默认色（`--dsw-alias-label-deep-diving`），见[文字颜色](#文字颜色);
 - **主题画廊**随包五个(`classic` / `neon` / `terminal` / `candy` / `glitch`),选一个会同时写入外观与渐变色板,选完每一项仍可继续手调;
 - `animation` 与 `spinner` 以 CSS 类挂在**插件自己的文本 span** 上,宿主原文与时钟不受影响;`prefers-reduced-motion` 下呼吸与故障风会自动停掉;
 - **活动指示**表达的是「正在跑」,不是百分比 —— 宿主不暴露回合进度;
@@ -818,7 +818,7 @@ node 半区每次请求都会检查这个文件:变了就重新读取解析(`mti
 | `debug` | false | 控制台诊断日志 |
 | `fontWeight` | `"inherit"` | 状态文字 / 弹幕的字体粗细:数字(1~1000,常用 100~900)或 CSS 关键字(`normal`/`bold`/`bolder`/`lighter`);`"inherit"` = 跟随界面(默认;弹幕保持原有的 600) |
 | `labelSource` | `"phrases"` | 状态行文案来源:`"phrases"` = 轮换短语库;`"host"` = 只用宿主原文(`Deep diving...` / `深度求索中`),外观逐项对齐 0.1.6 的 `.turnStatus`。短语库为空时两种模式都回落宿主原文,见 [状态行文案来源](#状态行文案来源label-source) |
-| `gradient` | 见上 | 文字颜色:`false` = 单色(文字用 `appearance.color`,留空用品牌蓝 #4d6bfe)/ `true` = 炫彩(默认)/ `{enabled, mode, direction, colors, dayColors, speed}`;炫彩参数见[文字颜色](#文字颜色)(`mode`:auto 跟随深浅色,day / night 强制;`direction`:rtl 默认 / ltr 从左向右) |
+| `gradient` | 见上 | 文字颜色:`false` = 单色(文字用 `appearance.color`,留空用 DSH 状态行默认色)/ `true` = 炫彩(默认)/ `{enabled, mode, direction, colors, dayColors, speed}`;炫彩参数见[文字颜色](#文字颜色)(`mode`:auto 跟随深浅色,day / night 强制;`direction`:rtl 默认 / ltr 从左向右) |
 | `whaleTail` | false | 保留 dsh 0.2.0 运行行里的鲸鱼尾巴图标;需在「外观」页启用 |
 | `whaleTailMotion` | `{enabled:false, mode:"tps", animation:"wag", tpsTiers:3}` | 尾巴动作与摇速。`official` 为 150 帧官方原版晃动；`randomActions` 指定随机及工具触发可选动作。tok/s 最低 1 次/秒，2–5 档上限分别为 1 / 1.5 / 2 / 2.5；可手动自定义 1–10，或选连续 `0`。固定摇速仍为 0.25–6 次/秒。 |
 | `title` | 见上 | 标签页标题:`false` / `{enabled, templates, idleTemplate, intervalMs}` |

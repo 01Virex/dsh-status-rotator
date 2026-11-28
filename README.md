@@ -474,11 +474,11 @@ Status text uses one of two **mutually exclusive** modes — **solid** or **rain
 
 ### Solid (rainbow off)
 
-With `gradient.enabled: false` the whole phrase uses one flat color instead of a moving gradient. The color lives in `appearance.color`; **empty = the default brand blue `#4d6bfe`** (DSH brand colour):
+With `gradient.enabled: false` the whole phrase uses one flat color instead of a moving gradient. The color lives in `appearance.color`; **empty = DSH's own status colour** (the host token `--dsw-alias-label-deep-diving`; light `rgb(52,94,186)` / dark `rgb(125,154,222)`):
 
 ```jsonc
 "appearance": {
-    "color": "#4da6ff"                       // solid color; empty string (default) = brand blue #4d6bfe
+    "color": "#4da6ff"                       // solid color; empty string (default) = DSH's own status colour
 }
 ```
 
@@ -554,12 +554,12 @@ Everything that used to be limited to the gradient and the font weight now has a
     "glowColor": "",         // empty = first colour of the gradient palette
     "animation": "none",     // none | breathe | glitch
     "spinner": "none",       // none | ring | bar
-    "color": ""              // solid mode (rainbow off); empty = brand blue #4d6bfe
+    "color": ""              // solid mode (rainbow off); empty = DSH's own status colour
 }
 ```
 
 - **Every default means "change nothing"** — a config without this block renders exactly as before;
-- `color` only applies in solid mode (`gradient.enabled: false`); empty means the default brand blue `#4d6bfe` — see [Text color](#text-color);
+- `color` only applies in solid mode (`gradient.enabled: false`); empty means DSH's own status colour (`--dsw-alias-label-deep-diving`) — see [Text color](#text-color);
 - The **theme gallery** ships five packs (`classic` / `neon` / `terminal` / `candy` / `glitch`); picking one writes both the appearance and the gradient palette, and every field stays editable afterwards;
 - `animation` and `spinner` are attached to the plugin's own text span as CSS classes, so the host's own text and clock are never touched; `breathe` and `glitch` are dropped under `prefers-reduced-motion`;
 - The **activity indicator** shows "work is happening", not a percentage - the host exposes no turn progress;
