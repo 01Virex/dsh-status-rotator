@@ -3,7 +3,7 @@
 本文件记录 dsh-status-rotator 的每个版本改了什么。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/);安装与配置见 [README_ZH.md](./README_ZH.md)。
 
-## [Unreleased]
+## [0.39.0] - 2026-12-11
 
 ### 变更
 
@@ -12,8 +12,13 @@
 
 ### 修复
 
-- 修复词库包全部开启后,重新打开设置又回到默认 10 个启用的问题(issue #171)。设置页在全开时也显式保存 `enabledPacks`,避免删除字段后回落到默认层的部分启用名单。部分开启、全部关闭与没有词库包时的行为保持不变。
+- 修复词库包全部开启后,重新打开设置又回到默认 10 个启用的问题(issue #171,由 Turroise 报告)。设置页在全开时也显式保存 `enabledPacks`,避免删除字段后回落到默认层的部分启用名单。部分开启、全部关闭与没有词库包时的行为保持不变。
 - 新增真浏览器回归:验证开关自动保存、关闭并重新打开设置后的启用状态,覆盖默认部分开启、旧文档缺少名单及没有词库包三种情况;接入 `npm run test:browser` 与 CI。
+
+### 词库
+
+- **默认词库 1483 → 1666 条**(仍为 14 个词库包):社区投稿包 88 → 189 条,期间经机器人校验的投稿直接进包;两个 star 包随仓库星标名单自动刷新。
+- 展示用计数(README / README_ZH 的词库表、`package.json` 描述、`lib/index.js` 注释)统一由 `scripts/sync-bank-counts.cjs` 跟随 `config.example.json`;自查可跑 `node scripts/sync-bank-counts.cjs --check`。
 
 ## [0.38.0] - 2026-10-27
 
